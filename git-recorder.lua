@@ -23,30 +23,18 @@ local function quote_argument(value)
 	return "'" .. value:gsub("'", "'\\''") .. "'"
 end
 
-local function windows_wide_string(value)
+local function run_windows_process(command_line)
 	local ffi = windows_ffi
-	local needed = ffi.C.MultiByteToWideChar(65001, 0, value, #value, nil, 0)
-	if needed == 0 then
-		return nil
-	end
-	local buffer = ffi.new("uint16_t[?]", needed + 1)
-	if ffi.C.MultiByteToWideChar(65001, 0, value, #value, buffer, needed) == 0 then
-		return nil
-	end
-	return buffer
-end
-
-local function run_windows_process(path, command_line)
-	local ffi = windows_ffi
-	local command_buffer = windows_wide_string(command_line)
-	local executable = windows_wide_string(path)
-	if command_buffer == nil or executable == nil then
+	-- UTF-16 needs at most one code unit per UTF-8 byte, plus the terminator.
+	local command_buffer = ffi.new("uint16_t[?]", #command_line + 1)
+	if ffi.C.MultiByteToWideChar(65001, 0, command_line, -1, command_buffer, #command_line + 1) == 0 then
 		return false, "could not encode the FFmpeg command as UTF-16"
 	end
 	local startup = ffi.new("STARTUPINFOW")
 	startup.cb = ffi.sizeof(startup)
 	local process = ffi.new("PROCESS_INFORMATION")
-	local created = ffi.C.CreateProcessW(executable, command_buffer, nil, nil, 0, 0x08000000, nil, nil, startup, process)
+	-- Let Windows resolve the quoted executable on PATH when no directory is given.
+	local created = ffi.C.CreateProcessW(nil, command_buffer, nil, nil, 0, 0x08000000, nil, nil, startup, process)
 	if created == 0 then
 		return false, "Windows error " .. tonumber(ffi.C.GetLastError())
 	end
@@ -61,14 +49,13 @@ local function run_windows_process(path, command_line)
 	return tonumber(exit_code[0]) == 0, "FFmpeg exit code " .. tonumber(exit_code[0])
 end
 
-local function run_ffmpeg(arguments)
-	local command = {}
-	for index, argument in ipairs(arguments) do
-		command[index] = quote_argument(argument)
-	end
-	local command_line = table.concat(command, " ")
+local function run_ffmpeg(recording_path, filter, gif_path)
+	-- Fail on decoding errors or zero frames before discarding the source.
+	local checks = delete_recording and " -xerror -abort_on empty_output" or ""
+	local command_line = quote_argument(ffmpeg_path) .. " -y -i " .. quote_argument(recording_path)
+		.. " -filter_complex " .. quote_argument(filter) .. checks .. " " .. quote_argument(gif_path)
 	if is_windows then
-		return run_windows_process(arguments[1], command_line)
+		return run_windows_process(command_line)
 	end
 	local result = os.execute(command_line)
 	return result == true or result == 0, "FFmpeg process returned " .. tostring(result)
@@ -93,15 +80,7 @@ local function convert_to_gif(recording_path)
 		"fps=%d,scale='min(%d,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
 		gif_fps, max_width)
 	log(obs.LOG_INFO, "Converting " .. recording_path .. " to " .. gif_path)
-	local arguments = { ffmpeg_path, "-y", "-i", recording_path, "-filter_complex", filter }
-	if delete_recording then
-		-- Fail on decoding errors or zero frames before discarding the source.
-		table.insert(arguments, "-xerror")
-		table.insert(arguments, "-abort_on")
-		table.insert(arguments, "empty_output")
-	end
-	table.insert(arguments, gif_path)
-	local success, result = run_ffmpeg(arguments)
+	local success, result = run_ffmpeg(recording_path, filter, gif_path)
 	if not success then
 		local hint = " Check the FFmpeg path, input file and output folder."
 		if result == "Windows error 2" then
