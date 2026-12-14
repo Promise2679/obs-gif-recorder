@@ -125,6 +125,9 @@ local function convert_to_gif(recording_path)
 end
 
 local function start_gif_recording(props, prop)
+	if stop_requested then
+		return false
+	end
 	if obs.obs_frontend_recording_active() then
 		log(obs.LOG_WARNING, "A recording is already active. Stop it before starting a GIF capture.")
 		return false
@@ -137,6 +140,9 @@ local function start_gif_recording(props, prop)
 end
 
 local function stop_gif_recording(props, prop)
+	if stop_requested then
+		return false
+	end
 	if not started_by_script or not obs.obs_frontend_recording_active() then
 		log(obs.LOG_WARNING, "There is no GIF capture started by this script.")
 		return false
@@ -146,18 +152,33 @@ local function stop_gif_recording(props, prop)
 	return true
 end
 
+local function toggle_gif_recording()
+	if started_by_script then
+		stop_gif_recording()
+	else
+		start_gif_recording()
+	end
+end
+
+local hotkeys = {
+	{ name = "gif_recorder.start", label = "GIF Recorder - Start recording", action = start_gif_recording },
+	{ name = "gif_recorder.stop", label = "GIF Recorder - Stop and create GIF", action = stop_gif_recording },
+	{ name = "gif_recorder.toggle", label = "GIF Recorder - Toggle recording", action = toggle_gif_recording },
+}
+
 local function frontend_event(event)
 	if event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPED then
-		if started_by_script and stop_requested then
-			started_by_script = false
-			stop_requested = false
+		local create_gif = started_by_script and stop_requested
+		started_by_script = false
+		stop_requested = false
+		if create_gif then
 			convert_to_gif(obs.obs_frontend_get_last_recording())
 		end
 	end
 end
 
 function script_description()
-	return "Record with OBS, then convert the finished recording to an optimized GIF with FFmpeg. Find the controls in this script's properties."
+	return "Record with OBS, then convert the finished recording to an optimized GIF with FFmpeg. Use the buttons below or search for GIF Recorder in Settings > Hotkeys."
 end
 
 function script_defaults(settings)
@@ -225,6 +246,28 @@ function script_load(settings)
 		]]
 	end
 	obs.obs_frontend_add_event_callback(frontend_event)
+	for _, hotkey in ipairs(hotkeys) do
+		hotkey.id = obs.obs_hotkey_register_frontend(hotkey.name, hotkey.label, function(pressed)
+			if pressed then
+				hotkey.action()
+			end
+		end)
+		if hotkey.id ~= obs.OBS_INVALID_HOTKEY_ID then
+			local bindings = obs.obs_data_get_array(settings, hotkey.name)
+			obs.obs_hotkey_load(hotkey.id, bindings)
+			obs.obs_data_array_release(bindings)
+		end
+	end
+end
+
+function script_save(settings)
+	for _, hotkey in ipairs(hotkeys) do
+		if hotkey.id and hotkey.id ~= obs.OBS_INVALID_HOTKEY_ID then
+			local bindings = obs.obs_hotkey_save(hotkey.id)
+			obs.obs_data_set_array(settings, hotkey.name, bindings)
+			obs.obs_data_array_release(bindings)
+		end
+	end
 end
 
 function script_unload()

@@ -1,6 +1,6 @@
 # OBS GIF Recorder
 
-A small OBS Lua script that adds two controls for capturing a GIF. It starts and stops OBS's normal recording, then uses FFmpeg to convert the completed recording into an optimized GIF with a generated color palette.
+A small OBS Lua script that captures GIFs using buttons or hotkeys. It starts and stops OBS's normal recording, then uses FFmpeg to convert the completed recording into an optimized GIF with a generated color palette.
 
 ## Requirements
 
@@ -17,7 +17,20 @@ A small OBS Lua script that adds two controls for capturing a GIF. It starts and
 
 ## Use
 
-Open the script's properties under **Tools → Scripts**, then click **Start GIF recording**. When ready, click **Stop and create GIF**. The result is saved beside the OBS recording by default. Its filename includes the recording name and a timestamp.
+Open the script's properties under **Tools → Scripts**, then click **Start GIF recording**. When ready, click **Stop and create GIF**. You can also use the hotkeys below. The result is saved beside the OBS recording by default. Its filename includes the recording name and a timestamp.
+
+### Hotkeys
+
+After adding or reloading the script, open **Settings → Hotkeys** in OBS and search for **GIF Recorder**. All three actions are unbound by default.
+
+- For one-key control, bind **GIF Recorder - Toggle recording**. Press it once to start and again to stop and create the GIF.
+- For separate controls, bind **GIF Recorder - Start recording** and **GIF Recorder - Stop and create GIF** to different keys.
+
+Choose keys that do not conflict with OBS's normal recording shortcuts and click **Apply**. OBS saves the bindings with the script. You can mix buttons and hotkeys in the same capture.
+
+### Recording and conversion
+
+Use the script's stop button or its stop or toggle hotkey to create a GIF. Stopping through OBS's normal recording controls ends the capture without creating a GIF.
 
 This script only stops a recording that it started itself. If a recording is already active, it will leave it untouched. OBS recording settings determine the intermediate video format and location. GIF conversion runs after recording stops and can take a while for long or high-resolution captures. Short clips and a smaller maximum width produce much smaller GIF files.
 
