@@ -6,6 +6,7 @@ local ffmpeg_path = "ffmpeg"
 local output_directory = ""
 local gif_fps = 15
 local max_width = 640
+local delete_recording = false
 local capture_state = "idle"
 local windows_ffi
 
@@ -92,15 +93,34 @@ local function convert_to_gif(recording_path)
 		"fps=%d,scale='min(%d,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
 		gif_fps, max_width)
 	log(obs.LOG_INFO, "Converting " .. recording_path .. " to " .. gif_path)
-	local success, result = run_ffmpeg({ ffmpeg_path, "-y", "-i", recording_path, "-filter_complex", filter, gif_path })
-	if success then
-		log(obs.LOG_INFO, "GIF created at " .. gif_path)
-	else
+	local arguments = { ffmpeg_path, "-y", "-i", recording_path, "-filter_complex", filter }
+	if delete_recording then
+		-- Fail on decoding errors or zero frames before discarding the source.
+		table.insert(arguments, "-xerror")
+		table.insert(arguments, "-abort_on")
+		table.insert(arguments, "empty_output")
+	end
+	table.insert(arguments, gif_path)
+	local success, result = run_ffmpeg(arguments)
+	if not success then
 		local hint = " Check the FFmpeg path, input file and output folder."
 		if result == "Windows error 2" then
 			hint = " OBS could not find FFmpeg. Set its full ffmpeg.exe path in this script's properties."
 		end
 		log(obs.LOG_ERROR, "FFmpeg conversion failed (" .. result .. ")." .. hint)
+		return
+	end
+	if obs.os_get_file_size(gif_path) <= 0 then
+		log(obs.LOG_ERROR, "GIF is missing, unreadable or empty. Kept the recording at " .. recording_path)
+		return
+	end
+	log(obs.LOG_INFO, "GIF created at " .. gif_path)
+	if delete_recording then
+		if obs.os_unlink(recording_path) == 0 then
+			log(obs.LOG_INFO, "Deleted original recording at " .. recording_path)
+		else
+			log(obs.LOG_WARNING, "Could not delete the original recording at " .. recording_path)
+		end
 	end
 end
 
@@ -164,6 +184,7 @@ function script_defaults(settings)
 	obs.obs_data_set_default_string(settings, "output_directory", "")
 	obs.obs_data_set_default_int(settings, "gif_fps", 15)
 	obs.obs_data_set_default_int(settings, "max_width", 640)
+	obs.obs_data_set_default_bool(settings, "delete_recording", false)
 end
 
 function script_update(settings)
@@ -171,6 +192,7 @@ function script_update(settings)
 	output_directory = obs.obs_data_get_string(settings, "output_directory")
 	gif_fps = math.max(1, math.min(50, obs.obs_data_get_int(settings, "gif_fps")))
 	max_width = math.max(160, math.min(1920, obs.obs_data_get_int(settings, "max_width")))
+	delete_recording = obs.obs_data_get_bool(settings, "delete_recording")
 end
 
 function script_properties()
@@ -181,6 +203,7 @@ function script_properties()
 	obs.obs_properties_add_path(props, "output_directory", "GIF output folder (empty uses recording folder)", obs.OBS_PATH_DIRECTORY, nil, nil)
 	obs.obs_properties_add_int(props, "gif_fps", "GIF frame rate", 1, 50, 1)
 	obs.obs_properties_add_int(props, "max_width", "Maximum GIF width in pixels", 160, 1920, 16)
+	obs.obs_properties_add_bool(props, "delete_recording", "Permanently delete original video after GIF creation")
 	return props
 end
 
