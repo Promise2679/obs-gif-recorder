@@ -1,17 +1,17 @@
 local obs = obslua
 local separator = package.config:sub(1, 1)
-local is_windows = separator == "\\"
+local is_windows = separator == '\\'
 
-local ffmpeg_path = "ffmpeg"
-local output_directory = ""
+local ffmpeg_path = 'ffmpeg'
+local output_directory = ''
 local gif_fps = 15
 local max_width = 640
 local delete_recording = false
-local capture_state = "idle"
+local capture_state = 'idle'
 local windows_ffi
 
 local function log(level, message)
-	obs.script_log(level, "GIF Recorder: " .. message)
+	obs.script_log(level, 'GIF Recorder: ' .. message)
 end
 
 local function quote_argument(value)
@@ -26,112 +26,120 @@ end
 local function run_windows_process(command_line)
 	local ffi = windows_ffi
 	-- UTF-16 needs at most one code unit per UTF-8 byte, plus the terminator.
-	local command_buffer = ffi.new("uint16_t[?]", #command_line + 1)
+	local command_buffer = ffi.new('uint16_t[?]', #command_line + 1)
 	if ffi.C.MultiByteToWideChar(65001, 0, command_line, -1, command_buffer, #command_line + 1) == 0 then
-		return false, "could not encode the FFmpeg command as UTF-16"
+		return false, 'could not encode the FFmpeg command as UTF-16'
 	end
-	local startup = ffi.new("STARTUPINFOW")
+	local startup = ffi.new('STARTUPINFOW')
 	startup.cb = ffi.sizeof(startup)
-	local process = ffi.new("PROCESS_INFORMATION")
+	local process = ffi.new('PROCESS_INFORMATION')
 	-- Let Windows resolve the quoted executable on PATH when no directory is given.
 	local created = ffi.C.CreateProcessW(nil, command_buffer, nil, nil, 0, 0x08000000, nil, nil, startup, process)
 	if created == 0 then
-		return false, "Windows error " .. tonumber(ffi.C.GetLastError())
+		return false, 'Windows error ' .. tonumber(ffi.C.GetLastError())
 	end
 	ffi.C.WaitForSingleObject(process.hProcess, 0xFFFFFFFF)
-	local exit_code = ffi.new("uint32_t[1]")
+	local exit_code = ffi.new('uint32_t[1]')
 	local got_exit_code = ffi.C.GetExitCodeProcess(process.hProcess, exit_code)
 	ffi.C.CloseHandle(process.hThread)
 	ffi.C.CloseHandle(process.hProcess)
 	if got_exit_code == 0 then
-		return false, "could not read the FFmpeg exit code"
+		return false, 'could not read the FFmpeg exit code'
 	end
-	return tonumber(exit_code[0]) == 0, "FFmpeg exit code " .. tonumber(exit_code[0])
+	return tonumber(exit_code[0]) == 0, 'FFmpeg exit code ' .. tonumber(exit_code[0])
 end
 
 local function run_ffmpeg(recording_path, filter, gif_path)
 	-- Fail on decoding errors or zero frames before discarding the source.
-	local checks = delete_recording and " -xerror -abort_on empty_output" or ""
-	local command_line = quote_argument(ffmpeg_path) .. " -y -i " .. quote_argument(recording_path)
-		.. " -filter_complex " .. quote_argument(filter) .. checks .. " " .. quote_argument(gif_path)
+	local checks = delete_recording and ' -xerror -abort_on empty_output' or ''
+	local command_line = quote_argument(ffmpeg_path)
+		.. ' -y -i '
+		.. quote_argument(recording_path)
+		.. ' -filter_complex '
+		.. quote_argument(filter)
+		.. checks
+		.. ' '
+		.. quote_argument(gif_path)
 	if is_windows then
 		return run_windows_process(command_line)
 	end
 	local result = os.execute(command_line)
-	return result == true or result == 0, "FFmpeg process returned " .. tostring(result)
+	return result == true or result == 0, 'FFmpeg process returned ' .. tostring(result)
 end
 
 local function make_gif_path(recording_path)
-	local directory, filename = recording_path:match("^(.*[/\\])(.*)$")
-	if output_directory ~= "" then
-		directory = output_directory:gsub("[/\\]+$", "") .. separator
+	local directory, filename = recording_path:match('^(.*[/\\])(.*)$')
+	if output_directory ~= '' then
+		directory = output_directory:gsub('[/\\]+$', '') .. separator
 	end
-	local stem = (filename or recording_path):gsub("%.[^.]+$", "")
-	return (directory or "") .. stem .. "-" .. os.date("%Y%m%d-%H%M%S") .. ".gif"
+	local stem = (filename or recording_path):gsub('%.[^.]+$', '')
+	return (directory or '') .. stem .. '-' .. os.date('%Y%m%d-%H%M%S') .. '.gif'
 end
 
 local function convert_to_gif(recording_path)
-	if not recording_path or recording_path == "" then
-		log(obs.LOG_ERROR, "OBS did not report the finished recording path.")
+	if not recording_path or recording_path == '' then
+		log(obs.LOG_ERROR, 'OBS did not report the finished recording path.')
 		return
 	end
 	local gif_path = make_gif_path(recording_path)
 	local filter = string.format(
 		"fps=%d,scale='min(%d,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
-		gif_fps, max_width)
-	log(obs.LOG_INFO, "Converting " .. recording_path .. " to " .. gif_path)
+		gif_fps,
+		max_width
+	)
+	log(obs.LOG_INFO, 'Converting ' .. recording_path .. ' to ' .. gif_path)
 	local success, result = run_ffmpeg(recording_path, filter, gif_path)
 	if not success then
-		local hint = " Check the FFmpeg path, input file and output folder."
-		if result == "Windows error 2" then
+		local hint = ' Check the FFmpeg path, input file and output folder.'
+		if result == 'Windows error 2' then
 			hint = " OBS could not find FFmpeg. Set its full ffmpeg.exe path in this script's properties."
 		end
-		log(obs.LOG_ERROR, "FFmpeg conversion failed (" .. result .. ")." .. hint)
+		log(obs.LOG_ERROR, 'FFmpeg conversion failed (' .. result .. ').' .. hint)
 		return
 	end
 	if obs.os_get_file_size(gif_path) <= 0 then
-		log(obs.LOG_ERROR, "GIF is missing, unreadable or empty. Kept the recording at " .. recording_path)
+		log(obs.LOG_ERROR, 'GIF is missing, unreadable or empty. Kept the recording at ' .. recording_path)
 		return
 	end
-	log(obs.LOG_INFO, "GIF created at " .. gif_path)
+	log(obs.LOG_INFO, 'GIF created at ' .. gif_path)
 	if delete_recording then
 		if obs.os_unlink(recording_path) == 0 then
-			log(obs.LOG_INFO, "Deleted original recording at " .. recording_path)
+			log(obs.LOG_INFO, 'Deleted original recording at ' .. recording_path)
 		else
-			log(obs.LOG_WARNING, "Could not delete the original recording at " .. recording_path)
+			log(obs.LOG_WARNING, 'Could not delete the original recording at ' .. recording_path)
 		end
 	end
 end
 
 local function start_gif_recording()
-	if capture_state == "stopping" then
+	if capture_state == 'stopping' then
 		return false
 	end
 	if obs.obs_frontend_recording_active() then
-		log(obs.LOG_WARNING, "A recording is already active. Stop it before starting a GIF capture.")
+		log(obs.LOG_WARNING, 'A recording is already active. Stop it before starting a GIF capture.')
 		return false
 	end
-	capture_state = "recording"
+	capture_state = 'recording'
 	obs.obs_frontend_recording_start()
-	log(obs.LOG_INFO, "Recording started. Press Stop and create GIF when finished.")
+	log(obs.LOG_INFO, 'Recording started. Press Stop and create GIF when finished.')
 	return true
 end
 
 local function stop_gif_recording()
-	if capture_state == "stopping" then
+	if capture_state == 'stopping' then
 		return false
 	end
-	if capture_state ~= "recording" or not obs.obs_frontend_recording_active() then
-		log(obs.LOG_WARNING, "There is no GIF capture started by this script.")
+	if capture_state ~= 'recording' or not obs.obs_frontend_recording_active() then
+		log(obs.LOG_WARNING, 'There is no GIF capture started by this script.')
 		return false
 	end
-	capture_state = "stopping"
+	capture_state = 'stopping'
 	obs.obs_frontend_recording_stop()
 	return true
 end
 
 local function toggle_gif_recording()
-	if capture_state == "idle" then
+	if capture_state == 'idle' then
 		start_gif_recording()
 	else
 		stop_gif_recording()
@@ -139,15 +147,15 @@ local function toggle_gif_recording()
 end
 
 local hotkeys = {
-	{ name = "gif_recorder.start", label = "GIF Recorder - Start recording", action = start_gif_recording },
-	{ name = "gif_recorder.stop", label = "GIF Recorder - Stop and create GIF", action = stop_gif_recording },
-	{ name = "gif_recorder.toggle", label = "GIF Recorder - Toggle recording", action = toggle_gif_recording },
+	{ name = 'gif_recorder.start', label = 'GIF Recorder - Start recording', action = start_gif_recording },
+	{ name = 'gif_recorder.stop', label = 'GIF Recorder - Stop and create GIF', action = stop_gif_recording },
+	{ name = 'gif_recorder.toggle', label = 'GIF Recorder - Toggle recording', action = toggle_gif_recording },
 }
 
 local function frontend_event(event)
 	if event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPED then
-		local create_gif = capture_state == "stopping"
-		capture_state = "idle"
+		local create_gif = capture_state == 'stopping'
+		capture_state = 'idle'
 		if create_gif then
 			convert_to_gif(obs.obs_frontend_get_last_recording())
 		end
@@ -155,46 +163,60 @@ local function frontend_event(event)
 end
 
 function script_description()
-	return "Record with OBS, then convert the finished recording to an optimized GIF with FFmpeg. Use the buttons below or search for GIF Recorder in Settings > Hotkeys."
+	return 'Record with OBS, then convert the finished recording to an optimized GIF with FFmpeg. Use the buttons below or search for GIF Recorder in Settings > Hotkeys.'
 end
 
 function script_defaults(settings)
-	obs.obs_data_set_default_string(settings, "ffmpeg_path", "ffmpeg")
-	obs.obs_data_set_default_string(settings, "output_directory", "")
-	obs.obs_data_set_default_int(settings, "gif_fps", 15)
-	obs.obs_data_set_default_int(settings, "max_width", 640)
-	obs.obs_data_set_default_bool(settings, "delete_recording", false)
+	obs.obs_data_set_default_string(settings, 'ffmpeg_path', 'ffmpeg')
+	obs.obs_data_set_default_string(settings, 'output_directory', '')
+	obs.obs_data_set_default_int(settings, 'gif_fps', 15)
+	obs.obs_data_set_default_int(settings, 'max_width', 640)
+	obs.obs_data_set_default_bool(settings, 'delete_recording', false)
 end
 
 function script_update(settings)
-	ffmpeg_path = obs.obs_data_get_string(settings, "ffmpeg_path")
-	output_directory = obs.obs_data_get_string(settings, "output_directory")
-	gif_fps = math.max(1, math.min(50, obs.obs_data_get_int(settings, "gif_fps")))
-	max_width = math.max(160, math.min(1920, obs.obs_data_get_int(settings, "max_width")))
-	delete_recording = obs.obs_data_get_bool(settings, "delete_recording")
+	ffmpeg_path = obs.obs_data_get_string(settings, 'ffmpeg_path')
+	output_directory = obs.obs_data_get_string(settings, 'output_directory')
+	gif_fps = math.max(1, math.min(50, obs.obs_data_get_int(settings, 'gif_fps')))
+	max_width = math.max(160, math.min(1920, obs.obs_data_get_int(settings, 'max_width')))
+	delete_recording = obs.obs_data_get_bool(settings, 'delete_recording')
 end
 
 function script_properties()
 	local props = obs.obs_properties_create()
-	obs.obs_properties_add_button(props, "start_gif", "Start GIF recording", start_gif_recording)
-	obs.obs_properties_add_button(props, "stop_gif", "Stop and create GIF", stop_gif_recording)
-	obs.obs_properties_add_path(props, "ffmpeg_path", "FFmpeg executable", obs.OBS_PATH_FILE, "Executable (ffmpeg or ffmpeg.exe)", nil)
-	obs.obs_properties_add_path(props, "output_directory", "GIF output folder (empty uses recording folder)", obs.OBS_PATH_DIRECTORY, nil, nil)
-	obs.obs_properties_add_int(props, "gif_fps", "GIF frame rate", 1, 50, 1)
-	obs.obs_properties_add_int(props, "max_width", "Maximum GIF width in pixels", 160, 1920, 16)
-	obs.obs_properties_add_bool(props, "delete_recording", "Permanently delete original video after GIF creation")
+	obs.obs_properties_add_button(props, 'start_gif', 'Start GIF recording', start_gif_recording)
+	obs.obs_properties_add_button(props, 'stop_gif', 'Stop and create GIF', stop_gif_recording)
+	obs.obs_properties_add_path(
+		props,
+		'ffmpeg_path',
+		'FFmpeg executable',
+		obs.OBS_PATH_FILE,
+		'Executable (ffmpeg or ffmpeg.exe)',
+		nil
+	)
+	obs.obs_properties_add_path(
+		props,
+		'output_directory',
+		'GIF output folder (empty uses recording folder)',
+		obs.OBS_PATH_DIRECTORY,
+		nil,
+		nil
+	)
+	obs.obs_properties_add_int(props, 'gif_fps', 'GIF frame rate', 1, 50, 1)
+	obs.obs_properties_add_int(props, 'max_width', 'Maximum GIF width in pixels', 160, 1920, 16)
+	obs.obs_properties_add_bool(props, 'delete_recording', 'Permanently delete original video after GIF creation')
 	return props
 end
 
 function script_load(settings)
 	if is_windows then
-		local ok, ffi = pcall(require, "ffi")
+		local ok, ffi = pcall(require, 'ffi')
 		if not ok then
-			log(obs.LOG_ERROR, "Windows process support could not load LuaJIT FFI.")
+			log(obs.LOG_ERROR, 'Windows process support could not load LuaJIT FFI.')
 			return
 		end
 		windows_ffi = ffi
-		ffi.cdef[[
+		ffi.cdef([[
 			typedef unsigned short uint16_t;
 			typedef unsigned int uint32_t;
 			typedef int BOOL;
@@ -223,7 +245,7 @@ function script_load(settings)
 			BOOL __stdcall GetExitCodeProcess(HANDLE, DWORD *);
 			BOOL __stdcall CloseHandle(HANDLE);
 			DWORD __stdcall GetLastError(void);
-		]]
+		]])
 	end
 	obs.obs_frontend_add_event_callback(frontend_event)
 	for _, hotkey in ipairs(hotkeys) do
